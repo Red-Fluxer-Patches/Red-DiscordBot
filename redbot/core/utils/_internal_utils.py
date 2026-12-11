@@ -430,7 +430,7 @@ ReleaseFile = TypedDict(
 class AvailableVersion:
     def __init__(self, version: Version, requires_python: Optional[str]) -> None:
         self.version = version
-        self.requires_python = SpecifierSet(requires_python)
+        self.requires_python = SpecifierSet(requires_python or "")
 
     @classmethod
     def from_json_dict(cls, data: Dict[str, Any]) -> Self:
