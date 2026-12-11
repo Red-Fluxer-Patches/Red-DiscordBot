@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import platform
+import shlex
 import sys
 import logging
 import traceback
@@ -11,6 +12,7 @@ import aiohttp
 import discord
 import importlib.metadata
 from packaging.requirements import Requirement
+from packaging.version import Version
 from redbot.core import data_manager
 
 from redbot.core.bot import ExitCodes
@@ -19,14 +21,15 @@ from redbot.core.i18n import (
     Translator,
     set_contextual_locales_from_guild,
 )
-from .. import __version__ as red_version, version_info as red_version_info
+from .. import __version__ as red_version
 from . import commands
 from ._config import get_latest_confs
 from .utils._internal_utils import (
+    PRIVILEGED_INTENTS,
     fuzzy_command_search,
     format_fuzzy_results,
     expected_version,
-    fetch_latest_red_version_info,
+    fetch_latest_red_version,
     send_to_owners_with_prefix_replaced,
 )
 from .utils.chat_formatting import inline, format_perms_list
@@ -61,7 +64,6 @@ def get_outdated_red_messages(pypi_version: str, py_version_req: str) -> Tuple[s
         f"[red]!!![/red]Version [cyan]{pypi_version}[/] is available, "
         f"but you're using [cyan]{red_version}[/][red]!!![/red]"
     )
-    current_python = platform.python_version()
     extra_update = _(
         "\n\nWhile the following command should work in most scenarios as it is "
         "based on your current OS, environment, and Python version, "
@@ -69,7 +71,7 @@ def get_outdated_red_messages(pypi_version: str, py_version_req: str) -> Tuple[s
         "make sure there is nothing else that "
         "needs to be done during the update.**"
     ).format(docs="https://docs.discord.red/en/stable/update_red.html")
-
+    current_python = platform.python_version()
     if not expected_version(current_python, py_version_req):
         extra_update += _(
             "\n\nYou have Python `{py_version}` and this update "
@@ -119,11 +121,7 @@ def get_outdated_red_messages(pypi_version: str, py_version_req: str) -> Tuple[s
 
     extra_update += _(
         "\n\nTo update your bot, first shutdown your bot"
-        " then open a window of {console} (Not as admin) and run the following:"
-        "{command_1}\n"
-        "Once you've started up your bot again, we recommend that"
-        " you update any installed 3rd-party cogs with this command in Discord:"
-        "{command_2}"
+        " then open a window of {console} (Not as admin) and run the following: {command}"
     ).format(
         console=_("Command Prompt") if platform.system() == "Windows" else _("Terminal"),
         command_1=f'```"{sys.executable}" -m pip install -U https://github.com/Red-Fluxer-Patches/Red-DiscordBot/archive/fluxer.tar.gz```',
@@ -163,6 +161,14 @@ def init_events(bot, cli_flags):
         prefixes = cli_flags.prefix or (await bot._config.prefix())
         lang = await bot._config.locale()
         dpy_version = discord.__version__
+        privileged_intents = (
+            ", ".join(
+                friendly_name
+                for intent, friendly_name in PRIVILEGED_INTENTS.items()
+                if getattr(bot.intents, intent)
+            )
+            or "None"
+        )
 
         table_general_info = Table(show_edge=False, show_header=False, box=box.MINIMAL)
         table_general_info.add_row("Prefixes", ", ".join(prefixes))
@@ -170,6 +176,7 @@ def init_events(bot, cli_flags):
         table_general_info.add_row("Red version", red_version)
         table_general_info.add_row("Discord.py version", dpy_version)
         table_general_info.add_row("Storage type", data_manager.storage_type())
+        table_general_info.add_row("Privileged intents", privileged_intents)
 
         table_counts = Table(show_edge=False, show_header=False, box=box.MINIMAL)
         # String conversion is needed as Rich doesn't deal with ints
@@ -178,14 +185,15 @@ def init_events(bot, cli_flags):
         if bot.intents.members:  # Lets avoid 0 Unique Users
             table_counts.add_row("Unique Users", str(users))
 
-        outdated_red_message = ""
-        rich_outdated_message = ""
-        pypi_version, py_version_req = await fetch_latest_red_version_info(red_version_info)
-        outdated = pypi_version and pypi_version > red_version_info
-        if outdated:
-            outdated_red_message, rich_outdated_message = get_outdated_red_messages(
-                pypi_version, py_version_req
-            )
+        fetch_version_task = asyncio.create_task(fetch_latest_red_version(Version(red_version)))
+        log.info("Fetching information about latest Red version...")
+        try:
+            await asyncio.wait_for(asyncio.shield(fetch_version_task), timeout=5)
+        except asyncio.TimeoutError:
+            log.info("Version information will continue to be fetched in the background...")
+        except Exception:
+            # these will be logged later
+            pass
 
         rich_console = rich.get_console()
         rich_console.print(INTRO, style="red", markup=False, highlight=False)
@@ -194,7 +202,7 @@ def init_events(bot, cli_flags):
                 Columns(
                     [Panel(table_general_info, title=bot.user.display_name), Panel(table_counts)],
                     equal=True,
-                    align="center",
+                    align="left",
                 )
             )
         else:
@@ -211,12 +219,23 @@ def init_events(bot, cli_flags):
             rich_console.print(
                 f"Looking for a quick guide on setting up Red? Checkout {Text('https://start.discord.red', style='link https://start.discord.red}')}"
             )
-        if rich_outdated_message:
-            rich_console.print(rich_outdated_message)
 
         bot._red_ready.set()
-        if outdated_red_message:
-            await send_to_owners_with_prefix_replaced(bot, outdated_red_message)
+
+        try:
+            latest = await fetch_version_task
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            log.error("Failed to fetch latest version information from GitHub.", exc_info=exc)
+        except (KeyError, ValueError) as exc:
+            log.error("Failed to parse version metadata received from GitHub.", exc_info=exc)
+        else:
+            outdated = latest.version > Version(red_version)
+            if outdated:
+                outdated_red_message, rich_outdated_message = get_outdated_red_messages(
+                    latest.version, str(latest.requires_python)
+                )
+                rich_console.print(rich_outdated_message)
+                await send_to_owners_with_prefix_replaced(bot, outdated_red_message)
 
     @bot.event
     async def on_command_completion(ctx: commands.Context):
@@ -390,6 +409,9 @@ def init_events(bot, cli_flags):
                     message = inline(_("Error in command '{command}'."))
             await ctx.send(message.replace("{command}", ctx.command.qualified_name))
         elif isinstance(error, commands.CommandNotFound):
+            if not await bot.message_eligible_as_command(ctx.message):
+                return
+
             help_settings = await HelpSettings.from_context(ctx)
             fuzzy_commands = await fuzzy_command_search(
                 ctx,

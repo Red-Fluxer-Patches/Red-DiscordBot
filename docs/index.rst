@@ -17,6 +17,7 @@ Whenever you encounter mention of Discord, assume we actually mean Fluxer ;)
     install_guides/index
     bot_application_guide
     update_red
+    backup_red
     about_venv
     autostart_windows
     autostart_mac
@@ -62,7 +63,6 @@ Whenever you encounter mention of Discord, assume we actually mean Fluxer ;)
     :maxdepth: 2
     :caption: Red Development Framework Reference:
 
-    guide_migration
     guide_cog_creation
     guide_publish_cogs
     guide_cog_creators
