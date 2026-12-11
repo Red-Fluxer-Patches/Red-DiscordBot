@@ -74,6 +74,7 @@ __all__ = (
     "send_to_owners_with_prefix_replaced",
     "ReleaseFile",
     "AvailableVersion",
+    "expected_version",
     "fetch_available_red_versions",
     "fetch_latest_red_version",
     "deprecated_removed",
@@ -474,6 +475,11 @@ class AvailableVersion:
         if isinstance(other, self.__class__):
             return self.version >= other.version
         return NotImplemented
+
+
+def expected_version(current: str, expected: str) -> bool:
+    # Requirement needs a regular requirement string, so "x" serves as requirement's name here
+    return Requirement(f"x{expected}").specifier.contains(current, prereleases=True)
 
 
 async def fetch_available_red_versions(
