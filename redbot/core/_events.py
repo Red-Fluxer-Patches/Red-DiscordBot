@@ -121,7 +121,8 @@ def get_outdated_red_messages(pypi_version: str, py_version_req: str) -> Tuple[s
 
     extra_update += _(
         "\n\nTo update your bot, first shutdown your bot"
-        " then open a window of {console} (Not as admin) and run the following: {command}"
+        " then open a window of {console} (Not as admin) and run the following:{command_1}"
+        "\n Then send the bot a dm with the following command: {command_2}"
     ).format(
         console=_("Command Prompt") if platform.system() == "Windows" else _("Terminal"),
         command_1=f'```"{sys.executable}" -m pip install -U https://github.com/Red-Fluxer-Patches/Red-DiscordBot/archive/fluxer.tar.gz```',
